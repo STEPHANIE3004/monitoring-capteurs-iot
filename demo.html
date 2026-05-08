@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<title>🌡️ Monitoring IoT — ESP32 MQTT + Bare-metal ATmega/STM32</title>
+<style>
+  :root{--bg:#070d14;--bg2:#0b1420;--bg3:#0f1c2e;--border:#162030;--text:#d0e8ff;--muted:#5a7a9a;--teal:#00e5ff;--green:#00e676;--red:#ff1744;--yellow:#ffea00;--orange:#ff9100;--purple:#e040fb}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;min-height:100vh}
+  header{background:var(--bg2);border-bottom:1px solid var(--border);padding:14px 24px;display:flex;align-items:center;gap:14px}
+  header h1{font-size:18px;font-weight:700;color:var(--teal)}
+  .sub{font-size:11px;color:var(--muted)}
+  .wifi{color:var(--green);font-size:13px}
+  .mqtt-status{margin-left:auto;background:#001a0a;border:1px solid var(--green);border-radius:6px;padding:4px 12px;font-size:11px;color:var(--green)}
+  .live-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--green);animation:p 1s infinite;margin-right:4px}
+  @keyframes p{0%,100%{opacity:1}50%{opacity:.2}}
+
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;padding:16px;max-width:1300px;margin:0 auto}
+  .grid-bottom{display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;padding:0 16px 16px;max-width:1300px;margin:0 auto}
+  .panel{background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:16px}
+  .ptitle{font-size:10px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.07em;margin-bottom:12px}
+
+  /* Gauge card */
+  .gauge-card{text-align:center}
+  .gauge-val{font-size:36px;font-weight:800;line-height:1;margin-top:8px}
+  .gauge-unit{font-size:14px;font-weight:400;margin-left:2px}
+  .gauge-label{font-size:11px;color:var(--muted);margin-top:2px}
+  .gauge-sub{font-size:10px;color:var(--muted);margin-top:6px}
+  .gauge-bar{height:6px;border-radius:3px;background:var(--border);margin-top:8px;overflow:hidden}
+  .gauge-fill{height:100%;border-radius:3px;transition:width .6s,background .6s}
+  .gauge-range{display:flex;justify-content:space-between;font-size:9px;color:var(--muted);margin-top:3px}
+  canvas.arc-gauge{display:block;margin:0 auto}
+
+  /* Alerts */
+  .alert{border-radius:6px;padding:8px 12px;font-size:12px;font-weight:600;margin-bottom:6px;display:flex;align-items:center;gap:8px}
+  .alert-ok{background:#001a0a;border:1px solid var(--green);color:var(--green)}
+  .alert-warn{background:#1a1200;border:1px solid var(--yellow);color:var(--yellow)}
+  .alert-danger{background:#1a0000;border:1px solid var(--red);color:var(--red);animation:flash .8s infinite}
+  @keyframes flash{0%,100%{opacity:1}50%{opacity:.5}}
+
+  /* MQTT log */
+  .mqtt-log{background:#000;border:1px solid #0a1a0a;border-radius:6px;padding:10px;height:180px;overflow-y:auto;font-family:'Courier New',monospace;font-size:10px}
+  .mqtt-log::-webkit-scrollbar{width:3px}
+  .mqtt-log::-webkit-scrollbar-thumb{background:#1a3a2a}
+  .ml{padding:1px 0}
+  .ml.pub{color:var(--teal)}
+  .ml.sub{color:var(--purple)}
+  .ml.alert{color:var(--red)}
+  .ml.conn{color:var(--green)}
+  .ml.err{color:var(--yellow)}
+
+  /* History sparkline */
+  .sparkline{display:block;margin-top:8px}
+
+  /* OLED display */
+  .oled{background:#0a0a0a;border:2px solid #333;border-radius:4px;padding:12px;font-family:'Courier New',monospace;font-size:13px;color:#00ff88;text-align:left;margin-top:8px}
+  .oled-row{line-height:1.6;white-space:pre}
+</style>
+</head>
+<body>
+<header>
+  <span style="font-size:24px">🌡️</span>
+  <div><h1>Monitoring Capteurs IoT</h1><div class="sub">Double pile : ESP32 MQTT (haut niveau) · ATmega328P / STM32F103 bare-metal UART/I2C (bas niveau)</div></div>
+  <div style="display:flex;align-items:center;gap:16px;margin-left:auto">
+    <span class="wifi">📶 WiFi: <strong>IoT_Lab</strong></span>
+    <div class="mqtt-status"><span class="live-dot"></span>MQTT broker.hivemq.com:1883</div>
+  </div>
+</header>
+
+<!-- Gauges row -->
+<div class="grid">
+  <div class="panel gauge-card">
+    <div class="ptitle">🌡️ Température — DHT22</div>
+    <canvas class="arc-gauge" id="gauge-temp" width="160" height="100"></canvas>
+    <div class="gauge-val" id="val-temp" style="color:#ff9100">—</div>
+    <div class="gauge-label">°C</div>
+    <div class="gauge-bar"><div class="gauge-fill" id="bar-temp" style="background:var(--orange)"></div></div>
+    <div class="gauge-range"><span>-20°C</span><span>⚠️ &gt;35°C</span><span>80°C</span></div>
+    <div class="gauge-sub" id="sub-temp">Chargement...</div>
+  </div>
+  <div class="panel gauge-card">
+    <div class="ptitle">💧 Humidité — DHT22</div>
+    <canvas class="arc-gauge" id="gauge-hum" width="160" height="100"></canvas>
+    <div class="gauge-val" id="val-hum" style="color:#00e5ff">—</div>
+    <div class="gauge-label">%</div>
+    <div class="gauge-bar"><div class="gauge-fill" id="bar-hum" style="background:var(--teal)"></div></div>
+    <div class="gauge-range"><span>0%</span><span>⚠️ &gt;80%</span><span>100%</span></div>
+    <div class="gauge-sub" id="sub-hum">Chargement...</div>
+  </div>
+  <div class="panel gauge-card">
+    <div class="ptitle">⏱️ Pression — BMP280</div>
+    <canvas class="arc-gauge" id="gauge-pres" width="160" height="100"></canvas>
+    <div class="gauge-val" id="val-pres" style="color:#e040fb">—</div>
+    <div class="gauge-label">hPa</div>
+    <div class="gauge-bar"><div class="gauge-fill" id="bar-pres" style="background:var(--purple)"></div></div>
+    <div class="gauge-range"><span>900</span><span>Normal</span><span>1100</span></div>
+    <div class="gauge-sub" id="sub-pres">Chargement...</div>
+  </div>
+  <div class="panel gauge-card">
+    <div class="ptitle">🌫️ Qualité air — MQ-135</div>
+    <canvas class="arc-gauge" id="gauge-air" width="160" height="100"></canvas>
+    <div class="gauge-val" id="val-air" style="color:#00e676">—</div>
+    <div class="gauge-label">ppm</div>
+    <div class="gauge-bar"><div class="gauge-fill" id="bar-air" style="background:var(--green)"></div></div>
+    <div class="gauge-range"><span>0</span><span>⚠️ &gt;1000</span><span>2000</span></div>
+    <div class="gauge-sub" id="sub-air">Chargement...</div>
+  </div>
+</div>
+
+<div class="grid-bottom">
+  <!-- Alerts -->
+  <div class="panel">
+    <div class="ptitle">🚨 Alertes système</div>
+    <div id="alerts-container"></div>
+    <div style="margin-top:12px">
+      <div class="ptitle">📺 Affichage OLED</div>
+      <div class="oled" id="oled-display">
+        <div class="oled-row">  Chargement...  </div>
+        <div class="oled-row">                 </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- History chart -->
+  <div class="panel">
+    <div class="ptitle">📈 Historique — 60 dernières mesures</div>
+    <canvas id="history-canvas" width="400" height="220"></canvas>
+  </div>
+
+  <!-- MQTT log -->
+  <div class="panel">
+    <div class="ptitle">📡 Journal MQTT</div>
+    <div class="mqtt-log" id="mqtt-log"></div>
+    <div style="margin-top:8px;font-size:10px;color:var(--muted)">Topics: salle/temperature · salle/humidite · salle/pression · salle/qualite_air · salle/alerte</div>
+  </div>
+</div>
+
+<script>
+const histCanvas = document.getElementById('history-canvas');
+const hctx = histCanvas.getContext('2d');
+
+let temp = 22, hum = 55, pres = 1013, air = 420;
+let histTemp = [], histHum = [], histAir = [];
+const MAX_HIST = 60;
+
+function drawArcGauge(canvasId, value, min, max, color, warnVal) {
+  const c = document.getElementById(canvasId);
+  const ctx = c.getContext('2d');
+  const W = c.width, H = c.height, cx = W/2, cy = H - 10, r = H - 22;
+  ctx.clearRect(0,0,W,H);
+  // BG arc
+  ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, 2*Math.PI);
+  ctx.strokeStyle = '#162030'; ctx.lineWidth = 14; ctx.stroke();
+  // Fill arc
+  const pct = Math.min(1, Math.max(0, (value-min)/(max-min)));
+  const endA = Math.PI + pct * Math.PI;
+  const fillColor = warnVal && value >= warnVal ? '#ff1744' : color;
+  ctx.beginPath(); ctx.arc(cx, cy, r, Math.PI, endA);
+  ctx.strokeStyle = fillColor; ctx.lineWidth = 14; ctx.stroke();
+  // Tip
+  const tx = cx + r * Math.cos(endA);
+  const ty = cy + r * Math.sin(endA);
+  ctx.beginPath(); ctx.arc(tx, ty, 7, 0, Math.PI*2);
+  ctx.fillStyle = fillColor; ctx.fill();
+}
+
+function drawHistory() {
+  const W = histCanvas.width, H = histCanvas.height;
+  hctx.clearRect(0, 0, W, H);
+  hctx.fillStyle = '#050a14'; hctx.fillRect(0, 0, W, H);
+  // Grid
+  hctx.strokeStyle = '#0d1a2e'; hctx.lineWidth = 1;
+  for (let y = 0; y <= 4; y++) {
+    const py = 10 + (H - 30) * y / 4;
+    hctx.beginPath(); hctx.moveTo(40, py); hctx.lineTo(W - 10, py); hctx.stroke();
+  }
+  function drawLine(data, min, max, color) {
+    if (data.length < 2) return;
+    hctx.beginPath();
+    data.forEach((v, i) => {
+      const x = 40 + (i / (MAX_HIST - 1)) * (W - 50);
+      const y = 10 + (1 - (v - min) / (max - min)) * (H - 30);
+      i === 0 ? hctx.moveTo(x, y) : hctx.lineTo(x, y);
+    });
+    hctx.strokeStyle = color; hctx.lineWidth = 2; hctx.stroke();
+  }
+  drawLine(histTemp, 0, 60, '#ff9100');
+  drawLine(histHum, 0, 100, '#00e5ff');
+  drawLine(histAir, 0, 2000, '#00e676');
+  // Legend
+  const legend = [{c:'#ff9100',l:'Temp (°C)'},{c:'#00e5ff',l:'Hum (%)'},{c:'#00e676',l:'Air (ppm/20)'}];
+  legend.forEach((e,i) => {
+    hctx.fillStyle = e.c; hctx.fillRect(50 + i*120, H - 18, 12, 8);
+    hctx.fillStyle = '#5a7a9a'; hctx.font = '10px sans-serif'; hctx.fillText(e.l, 66 + i*120, H - 11);
+  });
+}
+
+function mqttLog(msg, type='pub') {
+  const log = document.getElementById('mqtt-log');
+  const now = new Date().toLocaleTimeString('fr-FR',{hour12:false});
+  const div = document.createElement('div');
+  div.className = 'ml ' + type;
+  div.textContent = `[${now}] ${msg}`;
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+  if (log.children.length > 80) log.removeChild(log.firstChild);
+}
+
+function updateAlerts(t, h, a) {
+  const container = document.getElementById('alerts-container');
+  const alerts = [];
+  if (t >= 35) alerts.push({type:'danger', msg:`🌡️ TEMPÉRATURE CRITIQUE : ${t.toFixed(1)}°C > 35°C`});
+  else if (t >= 30) alerts.push({type:'warn', msg:`🌡️ Température élevée : ${t.toFixed(1)}°C`});
+  else alerts.push({type:'ok', msg:`✅ Température normale : ${t.toFixed(1)}°C`});
+  if (h >= 80) alerts.push({type:'danger', msg:`💧 HUMIDITÉ CRITIQUE : ${h.toFixed(0)}% > 80%`});
+  else alerts.push({type:'ok', msg:`✅ Humidité normale : ${h.toFixed(0)}%`});
+  if (a >= 1000) alerts.push({type:'danger', msg:`🌫️ AIR POLLUÉ : ${a} ppm > 1000`});
+  else if (a >= 600) alerts.push({type:'warn', msg:`🌫️ Qualité air dégradée : ${a} ppm`});
+  else alerts.push({type:'ok', msg:`✅ Qualité air bonne : ${a} ppm`});
+  container.innerHTML = alerts.map(a => `<div class="alert alert-${a.type}">${a.msg}</div>`).join('');
+}
+
+function updateOLED(t, h, p, a) {
+  const r1 = `T:${t.toFixed(1)}C  H:${h.toFixed(0)}%`;
+  const r2 = `P:${p.toFixed(0)}hPa AQ:${a}`;
+  document.getElementById('oled-display').innerHTML =
+    `<div class="oled-row">${r1.padEnd(16,' ')}</div><div class="oled-row">${r2.padEnd(16,' ')}</div>`;
+}
+
+function tick() {
+  // Simulate sensor drift
+  temp = Math.max(15, Math.min(45, temp + (Math.random()-0.45)*1.5));
+  hum = Math.max(20, Math.min(99, hum + (Math.random()-0.5)*2));
+  pres = Math.max(990, Math.min(1030, pres + (Math.random()-0.5)*0.8));
+  air = Math.max(200, Math.min(1500, air + (Math.random()-0.45)*30));
+
+  const T = Math.round(temp*10)/10, H = Math.round(hum), P = Math.round(pres*10)/10, A = Math.round(air);
+
+  // Update gauges
+  drawArcGauge('gauge-temp', T, -20, 80, '#ff9100', 35);
+  drawArcGauge('gauge-hum', H, 0, 100, '#00e5ff', 80);
+  drawArcGauge('gauge-pres', P, 900, 1100, '#e040fb', null);
+  drawArcGauge('gauge-air', A, 0, 2000, '#00e676', 1000);
+
+  document.getElementById('val-temp').textContent = T;
+  document.getElementById('val-hum').textContent = H;
+  document.getElementById('val-pres').textContent = P;
+  document.getElementById('val-air').textContent = A;
+
+  const col = v => v === 'OK' ? 'var(--green)' : v === 'WARN' ? 'var(--yellow)' : 'var(--red)';
+  const tStatus = T >= 35 ? 'ALERTE' : T >= 30 ? 'WARN' : 'OK';
+  document.getElementById('sub-temp').textContent = tStatus;
+  document.getElementById('sub-temp').style.color = col(tStatus);
+  document.getElementById('sub-hum').textContent = H >= 80 ? 'ALERTE' : 'OK';
+  document.getElementById('sub-pres').textContent = 'Stable';
+  const aqStatus = A >= 1000 ? 'ALERTE' : A >= 600 ? 'WARN' : 'OK';
+  document.getElementById('sub-air').textContent = aqStatus;
+  document.getElementById('sub-air').style.color = col(aqStatus);
+
+  const pcts = {temp:(T+20)/100, hum:H/100, pres:(P-900)/200, air:A/2000};
+  document.getElementById('bar-temp').style.width = Math.min(100,pcts.temp*100)+'%';
+  document.getElementById('bar-hum').style.width = H+'%';
+  document.getElementById('bar-pres').style.width = Math.min(100,(P-900)/2)+'%';
+  document.getElementById('bar-air').style.width = Math.min(100,A/20)+'%';
+
+  // History
+  histTemp.push(T); histHum.push(H); histAir.push(A/20);
+  if (histTemp.length > MAX_HIST) histTemp.shift();
+  if (histHum.length > MAX_HIST) histHum.shift();
+  if (histAir.length > MAX_HIST) histAir.shift();
+  drawHistory();
+
+  // Alerts + OLED
+  updateAlerts(T, H, A);
+  updateOLED(T, H, P, A);
+
+  // MQTT
+  const topics = [
+    `PUB salle/temperature → ${T}`,
+    `PUB salle/humidite → ${H}%`,
+    `PUB salle/pression → ${P}hPa`,
+    `PUB salle/qualite_air → ${A}ppm`,
+  ];
+  mqttLog(topics[Math.floor(Math.random()*4)], 'pub');
+  if (T >= 35 || H >= 80 || A >= 1000) mqttLog(`PUB salle/alerte → {"T":${T},"H":${H},"AQ":${A}}`, 'alert');
+}
+
+// Init
+mqttLog('[CONN] Connexion à broker.hivemq.com:1883...','conn');
+mqttLog('[CONN] Connected! Client: ESP32_IoT_MANGOUA','conn');
+mqttLog('[SUB] Topics: salle/#','sub');
+for (let i = 0; i < 15; i++) { temp += (Math.random()-0.4)*2; hum += (Math.random()-0.5)*3; air += (Math.random()-0.4)*40; tick(); }
+setInterval(tick, 1500);
+
+// ── Bare-metal simulation ─────────────────────────────────────────
+let bmT = 0;
+function bmTick() {
+  bmT++;
+  const dht_t = (22 + Math.sin(bmT*.06)*4 + (Math.random()-.5)*0.5).toFixed(1);
+  const dht_h = (55 + Math.sin(bmT*.04)*12 + (Math.random()-.5)*2).toFixed(0);
+  const bmp_p = (1013 + Math.sin(bmT*.02)*3 + (Math.random()-.5)).toFixed(1);
+
+  // ATmega UART log
+  if(bmT%4===0) {
+    const msg = `T=${dht_t}C H=${dht_h}% P=${bmp_p}hPa`;
+    addBmLog('[UART] '+msg, 'bm-ok');
+    document.getElementById('bm-uart-last').textContent = msg;
+  }
+  // STM32 I2C log
+  if(bmT%6===0) {
+    addBmLog(`[I2C] BMP280 reg 0xF7 → raw 0x${(Math.floor(Math.random()*65535)).toString(16).toUpperCase().padStart(4,'0')}`, 'bm-i2c');
+    addBmLog(`[I2C] DHT22 GPIO bit-bang → ${dht_t}°C`, 'bm-i2c');
+  }
+  if(bmT%12===0) addBmLog('[WDT] Watchdog reset — système actif', 'bm-wdt');
+
+  // Update registers display
+  document.getElementById('reg-temp').textContent = '0x'+Math.round(parseFloat(dht_t)*100).toString(16).toUpperCase().padStart(4,'0');
+  document.getElementById('reg-hum').textContent  = '0x'+Math.round(parseFloat(dht_h)*100).toString(16).toUpperCase().padStart(4,'0');
+  document.getElementById('reg-pres').textContent = '0x'+Math.round(parseFloat(bmp_p)*100).toString(16).toUpperCase().padStart(6,'0');
+}
+
+function addBmLog(msg, cls) {
+  const el = document.getElementById('bm-log');
+  const t = new Date().toLocaleTimeString('fr',{hour12:false});
+  const div = document.createElement('div');
+  div.className = cls;
+  div.textContent = `[${t}] ${msg}`;
+  el.appendChild(div);
+  el.scrollTop = el.scrollHeight;
+  if(el.children.length > 60) el.removeChild(el.children[0]);
+}
+
+setTimeout(()=>{
+  addBmLog('[INIT] ATmega328P @ 16MHz — avr-gcc', 'bm-ok');
+  addBmLog('[INIT] Driver DHT22 — GPIO bit-bang 1-Wire', 'bm-ok');
+  addBmLog('[INIT] Driver BMP280 — I2C TWI 0x76', 'bm-i2c');
+  addBmLog('[INIT] Driver STM32F103 — HAL_I2C_Master_Receive', 'bm-i2c');
+  addBmLog('[INIT] UART0 9600 baud — UBRR=103', 'bm-ok');
+  addBmLog('[WDT] Watchdog 8s activé — WDTO_8S', 'bm-wdt');
+  setInterval(bmTick, 1400);
+}, 800);
+</script>
+
+<!-- Bare-metal section -->
+<div style="padding:0 16px 16px;max-width:1300px;margin:0 auto">
+  <div style="background:#0b1420;border:1px solid #162030;border-radius:10px;padding:16px;margin-bottom:0">
+    <div style="font-size:10px;font-weight:600;color:#5a7a9a;text-transform:uppercase;letter-spacing:.07em;margin-bottom:14px;border-bottom:1px solid #162030;padding-bottom:8px">
+      🔩 Bas niveau — Drivers bare-metal ATmega328P · STM32F103 (sans OS, sans librairie haut niveau)
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
+
+      <!-- Registres -->
+      <div style="background:#070d14;border:1px solid #162030;border-radius:8px;padding:12px">
+        <div style="font-size:10px;color:#5a7a9a;margin-bottom:10px;font-weight:600">📋 REGISTRES MCU — Lecture directe</div>
+        <div style="font-family:'Courier New',monospace;font-size:11px;line-height:2">
+          <div style="display:flex;justify-content:space-between;border-bottom:1px solid #0f1c2e;padding:2px 0">
+            <span style="color:#5a7a9a">TEMP_REG</span><span id="reg-temp" style="color:#00e5ff">0x0000</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;border-bottom:1px solid #0f1c2e;padding:2px 0">
+            <span style="color:#5a7a9a">HUM_REG</span><span id="reg-hum" style="color:#00e5ff">0x0000</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;border-bottom:1px solid #0f1c2e;padding:2px 0">
+            <span style="color:#5a7a9a">PRES_REG (BMP280)</span><span id="reg-pres" style="color:#00e5ff">0x000000</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;border-bottom:1px solid #0f1c2e;padding:2px 0">
+            <span style="color:#5a7a9a">TWCR (I2C ctrl)</span><span style="color:#e040fb">0xC5</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;border-bottom:1px solid #0f1c2e;padding:2px 0">
+            <span style="color:#5a7a9a">UCSR0B (UART)</span><span style="color:#e040fb">0x98</span>
+          </div>
+          <div style="display:flex;justify-content:space-between;padding:2px 0">
+            <span style="color:#5a7a9a">WDTCSR (WDT)</span><span style="color:#ff9100">0x21 (8s)</span>
+          </div>
+        </div>
+        <div style="margin-top:10px;padding:6px;background:#0f1c2e;border-radius:4px;font-size:9px;color:#5a7a9a">
+          Dernière trame UART : <span id="bm-uart-last" style="color:#00e5ff">—</span>
+        </div>
+      </div>
+
+      <!-- Pile comparaison -->
+      <div style="background:#070d14;border:1px solid #162030;border-radius:8px;padding:12px">
+        <div style="font-size:10px;color:#5a7a9a;margin-bottom:10px;font-weight:600">⚖️ Haut niveau vs Bas niveau</div>
+        <div style="font-size:10px;line-height:1.8">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-bottom:8px">
+            <div style="background:#001a0a;border:1px solid #004d00;border-radius:4px;padding:6px;text-align:center">
+              <div style="color:#00e676;font-weight:700;font-size:11px">ESP32 MQTT</div>
+              <div style="color:#5a7a9a;margin-top:4px;font-size:9px">Arduino SDK<br>WiFi intégré<br>HiveMQ Cloud<br>JSON PubSub</div>
+            </div>
+            <div style="background:#00001a;border:1px solid #00004d;border-radius:4px;padding:6px;text-align:center">
+              <div style="color:#00e5ff;font-weight:700;font-size:11px">ATmega/STM32</div>
+              <div style="color:#5a7a9a;margin-top:4px;font-size:9px">Registres directs<br>UART/I2C/SPI<br>Pas de RTOS<br>ISR custom</div>
+            </div>
+          </div>
+          <div style="color:#5a7a9a;font-size:9px;margin-bottom:3px">Driver DHT22 — bit-bang 1-Wire :</div>
+          <div style="background:#000;border-radius:4px;padding:6px;font-family:'Courier New',monospace;font-size:9px;color:#00e5ff">
+            DDRD &amp;= ~(1&lt;&lt;2); // input<br>
+            _delay_us(40);<br>
+            uint8_t bit = PIND &amp; (1&lt;&lt;2);<br>
+          </div>
+          <div style="color:#5a7a9a;font-size:9px;margin-top:6px;margin-bottom:3px">Driver BMP280 — I2C TWI :</div>
+          <div style="background:#000;border-radius:4px;padding:6px;font-family:'Courier New',monospace;font-size:9px;color:#e040fb">
+            TWCR = (1&lt;&lt;TWINT)|(1&lt;&lt;TWSTA)|(1&lt;&lt;TWEN);<br>
+            while(!(TWCR &amp; (1&lt;&lt;TWINT)));<br>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bare-metal log -->
+      <div style="background:#070d14;border:1px solid #162030;border-radius:8px;padding:12px">
+        <div style="font-size:10px;color:#5a7a9a;margin-bottom:8px;font-weight:600">💻 Log bas niveau — MCU</div>
+        <div id="bm-log" style="background:#000;border:1px solid #0a0a14;border-radius:4px;padding:8px;height:220px;overflow-y:auto;font-family:'Courier New',monospace;font-size:9px">
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<style>
+  .bm-ok{color:#00e676}
+  .bm-i2c{color:#00e5ff}
+  .bm-wdt{color:#ff9100}
+</style>
+
+</body>
+</html>
