@@ -2,3 +2,6 @@
 *.ino.hex
 build/
 .pio/
+
+# Simulation compilée (make)
+iot_sim
