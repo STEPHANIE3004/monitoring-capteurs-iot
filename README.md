@@ -1,7 +1,7 @@
-# 🌡️ Monitoring Capteurs IoT — Pile complète : ESP32/MQTT + Drivers bare-metal
+# 🌡️ Monitoring Capteurs IoT : pile complète (ESP32/MQTT + drivers bare-metal)
 
 Système de surveillance environnementale temps réel qui couvre **deux niveaux de la pile embarquée** :  
-un module haut niveau (ESP32 + WiFi + MQTT) et des drivers bas-niveau écrits **from scratch** sur ATmega328P et STM32 — sans bibliothèques d'abstraction.
+un module haut niveau (ESP32 + WiFi + MQTT) et des drivers bas-niveau écrits **from scratch** sur ATmega328P et STM32, sans bibliothèques d'abstraction.
 
 ![Arduino](https://img.shields.io/badge/Arduino-ESP32%20%7C%20ATmega328P-teal?logo=arduino)
 ![STM32](https://img.shields.io/badge/STM32-F103%20bare--metal-blue)
@@ -13,7 +13,7 @@ un module haut niveau (ESP32 + WiFi + MQTT) et des drivers bas-niveau écrits **
 ## 🎯 Pourquoi ce projet est à deux niveaux
 
 La plupart des projets IoT s'arrêtent à `Wire.begin()` et `Serial.println()`.  
-Ce projet montre ce qui se passe **en dessous** : implémentation directe des registres UART et I2C, gestion des drapeaux matériels, initialisation des horloges GPIO — d'abord sur ATmega328P, puis portage sur STM32F103.
+Ce projet montre ce qui se passe **en dessous** : implémentation directe des registres UART et I2C, gestion des drapeaux matériels, initialisation des horloges GPIO, d'abord sur ATmega328P, puis portage sur STM32F103.
 
 ```
 Niveau haut   →  ESP32 + bibliothèques Arduino + WiFi + MQTT + OLED
@@ -49,7 +49,7 @@ monitoring-capteurs-iot/
 
 ---
 
-## 📡 Module 1 — ESP32 haut niveau (WiFi + MQTT)
+## 📡 Module 1 : ESP32 haut niveau (WiFi + MQTT)
 
 **Cible :** ESP32 DevKit v1 · **Fichier :** `monitoring_iot/monitoring_iot.ino`
 
@@ -69,9 +69,9 @@ Utilise les bibliothèques Arduino pour se concentrer sur la logique applicative
 ```
 ESP32 DevKit
 ├── GPIO4  → DHT22 DATA  (+ résistance pull-up 10 kΩ vers 3,3V)
-├── GPIO21 → SDA  (BMP280 + OLED — bus I2C partagé)
-├── GPIO22 → SCL  (BMP280 + OLED — bus I2C partagé)
-├── GPIO34 → MQ-135 AOUT (ADC1 — entrée seule)
+├── GPIO21 → SDA  (BMP280 + OLED : bus I2C partagé)
+├── GPIO22 → SCL  (BMP280 + OLED : bus I2C partagé)
+├── GPIO34 → MQ-135 AOUT (ADC1 : entrée seule)
 └── GPIO2  → LED interne (alerte)
 ```
 
@@ -96,17 +96,17 @@ ESP32 DevKit
 
 ---
 
-## ⚙️ Module 2 — Drivers UART/I2C from scratch
+## ⚙️ Module 2 : Drivers UART/I2C from scratch
 
-C'est la valeur ajoutée principale : implémenter UART et I2C **sans Wire, sans Serial** — directement dans les registres matériels.
+C'est la valeur ajoutée principale : implémenter UART et I2C **sans Wire, sans Serial** : directement dans les registres matériels.
 
-### 2a — ATmega328P (Arduino Uno)
+### 2a : ATmega328P (Arduino Uno)
 
 **Fichier :** `bas-niveau/uart_i2c_arduino/uart_i2c_arduino.ino`  
 **Registres :** `UBRR0H/L`, `UCSR0B/C`, `TWBR`, `TWCR`, `TWSR`, `ADMUX`, `ADCSRA`
 
 ```c
-// UART 9600 bauds — calcul UBRR et config registres directs
+// UART 9600 bauds : calcul UBRR et config registres directs
 #define UBRR_VAL  ((F_CPU / (16UL * BAUD)) - 1)
 
 void uart_init(void) {
@@ -116,7 +116,7 @@ void uart_init(void) {
     UCSR0C = (1 << UCSZ01) | (1 << UCSZ00); // 8 bits, 1 stop, no parity
 }
 
-// I2C 100 kHz — module TWI ATmega328P
+// I2C 100 kHz : module TWI ATmega328P
 void i2c_init(void) {
     TWSR = 0x00;               // Prescaler = 1
     TWBR = (uint8_t)TWI_PRESC; // F_CPU/(2×F_SCL) - 8
@@ -126,13 +126,13 @@ void i2c_init(void) {
 
 Fonctions implémentées : `uart_init/send_byte/send_str/recv_byte`, `i2c_init/start/stop/write/read_ack/read_nack`, `adc_read` (ADC 10 bits), lecture BMP180 via I2C, envoi JSON sans printf.
 
-### 2b — STM32F103 (Nucleo-F103RB) — bare-metal sans HAL
+### 2b : STM32F103 (Nucleo-F103RB), bare-metal sans HAL
 
 **Fichiers :** `bas-niveau/uart_i2c_stm32/`  
 **Registres :** `RCC->APB1/2ENR`, `GPIOA/B->CRL`, `USART2->BRR/CR1`, `I2C1->CCR/TRISE/CR2`
 
 ```c
-// UART2 — horloges, GPIO AF, baudrate
+// UART2 : horloges, GPIO AF, baudrate
 void uart2_init(void) {
     RCC->APB2ENR |= RCC_APB2ENR_IOPAEN;    // Horloge GPIOA
     RCC->APB1ENR |= RCC_APB1ENR_USART2EN;  // Horloge USART2
@@ -142,7 +142,7 @@ void uart2_init(void) {
     USART2->CR1   = USART_CR1_UE | USART_CR1_TE | USART_CR1_RE;
 }
 
-// I2C1 — CCR et TRISE pour 100 kHz sur PCLK1=36 MHz
+// I2C1 : CCR et TRISE pour 100 kHz sur PCLK1=36 MHz
 void i2c1_init(void) {
     RCC->APB1ENR |= RCC_APB1ENR_I2C1EN;
     I2C1->CR2    = 36;    // Fréquence périphérique MHz
@@ -156,7 +156,7 @@ Bonus : lecture DHT22 one-wire implémentée bit à bit via GPIO (`dht22_read`) 
 
 ---
 
-## 🐍 Module 3 — Visualisation Python temps réel
+## 🐍 Module 3 : Visualisation Python temps réel
 
 **Fichier :** `bas-niveau/visualisation_python/monitor_serie.py`
 
@@ -166,7 +166,7 @@ Reçoit les trames JSON du microcontrôleur via UART et affiche 3 graphiques ani
 # Connecté à Arduino/STM32
 python monitor_serie.py --port COM3 --baud 9600
 
-# Mode démo (sans matériel — données simulées)
+# Mode démo (sans matériel : données simulées)
 python monitor_serie.py --port DEMO
 ```
 
@@ -176,13 +176,13 @@ Architecture : thread de lecture série dédié (non-bloquant), buffers circulai
 
 ## ⚠️ Limites connues
 
-**Broker MQTT public.** HiveMQ public est utilisé pour la démo — en production, un broker privé avec TLS (Mosquitto, AWS IoT) est requis.
+**Broker MQTT public.** HiveMQ public est utilisé pour la démo : en production, un broker privé avec TLS (Mosquitto, AWS IoT) est requis.
 
-**Drivers sans timeout.** Les boucles `while(flag)` dans les drivers ATmega/STM32 n'ont pas de timeout — un bus bloqué provoquerait un gel. En production : watchdog hardware obligatoire.
+**Drivers sans timeout.** Les boucles `while(flag)` dans les drivers ATmega/STM32 n'ont pas de timeout : un bus bloqué provoquerait un gel. En production : watchdog hardware obligatoire.
 
 **DHT22 one-wire sur STM32 approximatif.** Les délais sont estimés par boucles de comptage, non calibrés sur timer hardware. Acceptable pour un prototype, à remplacer par TIM pour garantir le timing.
 
-**MQ-135 en valeur ADC brute.** La conversion en ppm CO2 nécessite la courbe Rs/Ro de la datasheet et une mesure de calibration en air pur — non implémentée pour rester lisible.
+**MQ-135 en valeur ADC brute.** La conversion en ppm CO2 nécessite la courbe Rs/Ro de la datasheet et une mesure de calibration en air pur (non implémentée pour rester lisible).
 
 ---
 
@@ -199,13 +199,13 @@ Modifier SSID/WIFI_PASS → Téléverser
 ### Drivers ATmega328P
 ```
 Arduino IDE → Arduino Uno
-Aucune bibliothèque externe — avr/io.h + util/delay.h uniquement
+Aucune bibliothèque externe : avr/io.h + util/delay.h uniquement
 ```
 
 ### Drivers STM32
 ```
 STM32CubeIDE ou arm-none-eabi-gcc
-Cible : STM32F103RBT6 — CMSIS uniquement (stm32f1xx.h), pas de HAL
+Cible : STM32F103RBT6, CMSIS uniquement (stm32f1xx.h), pas de HAL
 ```
 
 ### Visualisation Python
@@ -224,4 +224,4 @@ python bas-niveau/visualisation_python/monitor_serie.py --port COM3
 
 ## 👩‍💻 Auteure
 
-**Vanelle Stéphanie MANGOUA** — Recherche d'alternance en IA & Systèmes Embarqués
+**Vanelle Stéphanie MANGOUA** (recherche d'alternance en IA & Systèmes Embarqués)
